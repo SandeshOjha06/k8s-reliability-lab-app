@@ -1,0 +1,9 @@
+# build output
+/bin/
+*.test
+*.out
+# local and secret files
+.env
+*.conf
+*.kubeconfig
+*.log
