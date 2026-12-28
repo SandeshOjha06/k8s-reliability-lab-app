@@ -102,15 +102,56 @@ func TestPutInvalidBodiesReturn400(t *testing.T) {
 	}
 }
 
+func TestPutBodySizeBoundary(t *testing.T) {
+	h := NewServer(newFakeStore(), 500*time.Millisecond, obs.New()).Routes()
+
+	const overhead = len(`{"value":""}`) // 12 bytes
+	exact := `{"value":"` + strings.Repeat("a", 1024-overhead) + `"}`
+	if len(exact) != 1024 {
+		t.Fatalf("test bug: exact body len = %d, want 1024", len(exact))
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/items/ok-1", strings.NewReader(exact)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("1024-byte body status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+
+	oneOver := `{"value":"` + strings.Repeat("a", 1025-overhead) + `"}`
+	if len(oneOver) != 1025 {
+		t.Fatalf("test bug: oneOver body len = %d, want 1025", len(oneOver))
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/items/ok-1", strings.NewReader(oneOver)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("1025-byte body status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMethodNotAllowedReturns405(t *testing.T) {
+	h := NewServer(newFakeStore(), 500*time.Millisecond, obs.New()).Routes()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/items/a", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE /items/a status = %d, want 405", rec.Code)
+	}
+}
+
 func TestStoreErrorReturns503(t *testing.T) {
 	fs := newFakeStore()
 	fs.err = errors.New("redis down")
-	h := NewServer(fs, 500*time.Millisecond, obs.New()).Routes()
+	m := obs.New()
+	h := NewServer(fs, 500*time.Millisecond, m).Routes()
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/items/a", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("GET store error status = %d, want 503", rec.Code)
+	}
+	if got := testutil.ToFloat64(m.Reqs.WithLabelValues("backend", "/items/{id}", "GET", "503")); got != 1 {
+		t.Fatalf("GET 503 counter = %v, want 1", got)
 	}
 
 	rec = httptest.NewRecorder()
@@ -118,11 +159,14 @@ func TestStoreErrorReturns503(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("PUT store error status = %d, want 503", rec.Code)
 	}
+	if got := testutil.ToFloat64(m.Reqs.WithLabelValues("backend", "/items/{id}", "PUT", "503")); got != 1 {
+		t.Fatalf("PUT 503 counter = %v, want 1", got)
+	}
 }
 
 func TestStoreTimeoutReturns503(t *testing.T) {
 	fs := newFakeStore()
-	fs.delay = 200 * time.Millisecond
+	fs.delay = 2 * time.Second
 	h := NewServer(fs, 20*time.Millisecond, obs.New()).Routes()
 
 	start := time.Now()
@@ -135,10 +179,14 @@ func TestStoreTimeoutReturns503(t *testing.T) {
 		t.Fatalf("GET timeout took %v, want well under 1s", elapsed)
 	}
 
+	start = time.Now()
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/items/a", strings.NewReader(`{"value":"x"}`)))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("PUT store timeout status = %d, want 503", rec.Code)
+	}
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("PUT timeout took %v, want well under 1s", elapsed)
 	}
 }
 
