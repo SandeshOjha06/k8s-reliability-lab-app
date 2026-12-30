@@ -22,6 +22,7 @@ type admin struct {
 	mu        sync.Mutex
 	held      [][]byte
 	heldBytes int64
+	maxAlloc  int64
 
 	delayGauge prometheus.Gauge
 	allocGauge prometheus.Gauge
@@ -39,6 +40,7 @@ func newAdmin(reg prometheus.Registerer) *admin {
 	reg.MustRegister(delayGauge, allocGauge)
 
 	return &admin{
+		maxAlloc:   maxAllocBytes,
 		delayGauge: delayGauge,
 		allocGauge: allocGauge,
 	}
@@ -78,14 +80,14 @@ func (a *admin) clearSlow(w http.ResponseWriter, _ *http.Request) {
 
 func (a *admin) alloc(w http.ResponseWriter, r *http.Request) {
 	mb, err := strconv.Atoi(r.URL.Query().Get("mb"))
-	if err != nil || mb <= 0 || int64(mb) > maxAllocBytes>>20 {
+	if err != nil || mb <= 0 || int64(mb) > a.maxAlloc>>20 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mb"})
 		return
 	}
 	n := int64(mb) << 20
 
 	a.mu.Lock()
-	if a.heldBytes+n > maxAllocBytes {
+	if a.heldBytes+n > a.maxAlloc {
 		a.mu.Unlock()
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "allocation exceeds cap"})
 		return
@@ -97,9 +99,9 @@ func (a *admin) alloc(w http.ResponseWriter, r *http.Request) {
 	a.held = append(a.held, buf)
 	a.heldBytes += n
 	total := a.heldBytes
+	a.allocGauge.Set(float64(total))
 	a.mu.Unlock()
 
-	a.allocGauge.Set(float64(total))
 	writeJSON(w, http.StatusOK, map[string]int64{"allocated_bytes": total})
 }
 
@@ -107,9 +109,9 @@ func (a *admin) free(w http.ResponseWriter, _ *http.Request) {
 	a.mu.Lock()
 	a.held = nil
 	a.heldBytes = 0
+	a.allocGauge.Set(0)
 	a.mu.Unlock()
 
-	a.allocGauge.Set(0)
 	debug.FreeOSMemory()
 	writeJSON(w, http.StatusOK, map[string]int64{"allocated_bytes": 0})
 }

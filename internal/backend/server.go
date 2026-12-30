@@ -16,10 +16,16 @@ type Server struct {
 	store   Store
 	timeout time.Duration // per-request deadline for store calls
 	metrics *obs.Metrics
+	admin   *admin
 }
 
 func NewServer(store Store, timeout time.Duration, m *obs.Metrics) *Server {
-	return &Server{store: store, timeout: timeout, metrics: m}
+	return &Server{
+		store:   store,
+		timeout: timeout,
+		metrics: m,
+		admin:   newAdmin(m.Registry),
+	}
 }
 
 type itemBody struct {
@@ -30,11 +36,12 @@ type itemResp struct {
 	Value string `json:"value"`
 }
 
-// Routes registers /items (instrumented) and the probe and metrics routes (not).
+// Routes registers /items (instrumented, with admin.slow inside Instrument)
+// and the probe and metrics routes (not instrumented).
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /items/{id}", s.metrics.Instrument("backend", "/items/{id}", http.HandlerFunc(s.getItem)))
-	mux.Handle("PUT /items/{id}", s.metrics.Instrument("backend", "/items/{id}", http.HandlerFunc(s.putItem)))
+	mux.Handle("GET /items/{id}", s.metrics.Instrument("backend", "/items/{id}", s.admin.slow(http.HandlerFunc(s.getItem))))
+	mux.Handle("PUT /items/{id}", s.metrics.Instrument("backend", "/items/{id}", s.admin.slow(http.HandlerFunc(s.putItem))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -43,6 +50,11 @@ func (s *Server) Routes() http.Handler {
 	})
 	mux.Handle("GET /metrics", s.metrics.Handler())
 	return mux
+}
+
+// AdminRoutes returns the admin routes, intended to be served on a loopback listener.
+func (s *Server) AdminRoutes() http.Handler {
+	return s.admin.Routes()
 }
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
