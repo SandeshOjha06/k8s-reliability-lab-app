@@ -85,6 +85,8 @@ func TestPutInvalidBodiesReturn400(t *testing.T) {
 		body string
 	}{
 		{name: "empty body", body: ``},
+		{name: "missing value", body: `{}`},
+		{name: "null value", body: `{"value":null}`},
 		{name: "malformed json", body: `{`},
 		{name: "unknown field", body: `{"value":"ok","extra":1}`},
 		{name: "trailing data", body: `{"value":"ok"}{"value":"x"}`},

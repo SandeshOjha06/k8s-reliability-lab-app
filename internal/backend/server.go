@@ -23,7 +23,7 @@ func NewServer(store Store, timeout time.Duration, m *obs.Metrics) *Server {
 }
 
 type itemBody struct {
-	Value string `json:"value"`
+	Value *string `json:"value"`
 }
 type itemResp struct {
 	ID    string `json:"id"`
@@ -88,16 +88,20 @@ func (s *Server) putItem(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
 		return
 	}
+	if body.Value == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing value"})
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.timeout)
 	defer cancel()
 
-	if err := s.store.Set(ctx, id, body.Value); err != nil {
+	if err := s.store.Set(ctx, id, *body.Value); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store unavailable"})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, itemResp{ID: id, Value: body.Value})
+	writeJSON(w, http.StatusOK, itemResp{ID: id, Value: *body.Value})
 }
 
 // writeJSON sets Content-Type, writes the status and encodes v.
