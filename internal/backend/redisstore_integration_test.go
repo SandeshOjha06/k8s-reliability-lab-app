@@ -11,6 +11,8 @@ import (
 
 // newTestRedisStore skips unless REDIS_TEST_ADDR is set, so a plain
 // `go test ./...` never needs Redis.
+// Verified against redis:8.12.2-alpine3.23
+// (sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2).
 func newTestRedisStore(t *testing.T) *RedisStore {
 	t.Helper()
 	addr := os.Getenv("REDIS_TEST_ADDR")
